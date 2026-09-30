@@ -52,7 +52,7 @@ enum precision
 //     ADDRESS_LOW  = 0x77
 // };
 
-//Commands
+// Commands
 #define CMD_RESET 0x1E // reset command
 #define CMD_ADC_READ 0x00 // ADC read command
 #define CMD_ADC_CONV 0x40 // ADC conversion command
@@ -76,13 +76,27 @@ public:
     float getPressure(precision _precision);
 
 private:
-    int Model;
+    bool KnownModel;                      // false when setModel() was given no such part
     int32_t _temperature_actual;
     int32_t _pressure_actual;
 
     uint8_t _address;         // Variable used to store I2C device address.
     uint16_t coefficient[8];// Coefficients;
-    uint16_t ConvCoef[18]; //Coefficients for data conversion, one row of ConvTable
+    // The calibration constants for the part that is fitted, set by setModel()
+    // and used by getMeasurements(). Every variant runs the same equations; only
+    // these numbers differ, and each comes from that variant's datasheet.
+    uint16_t OffShift, OffDtShift;        //OFF  = C2 << OffShift  + (C4*dT) >> OffDtShift
+    uint16_t SensShift, SensDtShift;      //SENS = C1 << SensShift + (C3*dT) >> SensDtShift
+    uint16_t MbarDivisor;                 // the compensated value divided by this is mbar
+    uint16_t T2MultCold, T2ShiftCold;     //below 20 C
+    uint16_t Off2MultCold, Off2ShiftCold;
+    uint16_t Sens2MultCold, Sens2ShiftCold;
+    uint16_t Off2MultVeryCold;            //below -15 C
+    uint16_t Sens2MultVeryCold;
+    uint16_t T2MultHot, T2ShiftHot;       //20 C and above
+    uint16_t Off2MultHot;
+    uint16_t PShift;                      //P = (D1*SENS/2^21 - OFF) >> PShift
+    uint16_t Sens2MultVeryHot;            //above 45 C
 
     void getMeasurements(precision _precision);
 

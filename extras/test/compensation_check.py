@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Check the library's conversion table against the six MS5803 datasheets.
+"""Check the calibration constants against the six MS5803 datasheets.
 
-src/MS5803.cpp holds one eighteen-entry row per variant, and every entry is an
-exponent or a multiplier taken from that variant's calculation pages. A wrong
-entry produces a confidently wrong pressure and raises no fault, so the table is
-checked here rather than trusted.
+setModel() names eighteen constants and gives them values per variant, in
+src/MS5803.cpp and in the Walrus firmware, which carries the same set because a
+sensor compensates its own reading. Every one is an exponent or a multiplier
+taken from that variant's calculation pages. A wrong value gives a confidently
+wrong pressure and raises no fault, so they are checked rather than trusted.
 
     python3 compensation_check.py
     python3 compensation_check.py --emit     # regression cases for ms5803_test.cpp
 
 Three things run:
 
-1. Every row of ConvTable in src/MS5803.cpp is compared with the reference
-   below, entry by entry.
+1. Every constant setModel() assigns is compared with the reference below, in
+   both copies, and a case that never assigns one is reported as such.
 
 2. Each variant's worked example is reproduced. Every datasheet prints one set
    of D1 and D2 with the coefficients that produced them and the pressure and
@@ -55,22 +56,22 @@ FIRMWARE = Path(__file__).resolve().parents[3] / "Project-Walrus" / "Firmware" /
 VARIANTS = {
     "01BA": dict(
         C=[40127, 36924, 23317, 23282, 33464, 28312], D1=9085466, D2=8569150, P=100009, T=2007,
-        table=[16, 7, 15, 8, 10000, 1, 31, 3, 0, 7, 3, 0, 2, 0, 0, 0, 15, 1]),
+        table=[16, 7, 15, 8, 100, 1, 31, 3, 0, 7, 3, 0, 2, 0, 0, 0, 15, 1]),
     "02BA": dict(
         C=[46372, 43981, 29059, 27842, 31553, 28165], D1=6465444, D2=8077636, P=110002, T=2000,
-        table=[17, 6, 16, 7, 10000, 1, 31, 61, 4, 2, 0, 20, 12, 0, 0, 0, 15, 0]),
+        table=[17, 6, 16, 7, 100, 1, 31, 61, 4, 2, 0, 20, 12, 0, 0, 0, 15, 0]),
     "05BA": dict(
         C=[32428, 28100, 44250, 20003, 32747, 28266], D1=5251266, D2=8383686, P=100002, T=2001,
-        table=[18, 5, 17, 7, 10000, 3, 33, 3, 3, 7, 3, 0, 3, 0, 0, 0, 15, 0]),
+        table=[18, 5, 17, 7, 100, 3, 33, 3, 3, 7, 3, 0, 3, 0, 0, 0, 15, 0]),
     "07BA": dict(
         C=[46128, 40903, 27765, 26239, 31876, 28261], D1=10332180, D2=8592698, P=599209, T=3456,
-        table=[18, 5, 17, 6, 10000, 3, 33, 3, 3, 7, 3, 0, 3, 0, 0, 0, 15, 0]),
+        table=[18, 5, 17, 6, 100, 3, 33, 3, 3, 7, 3, 0, 3, 0, 0, 0, 15, 0]),
     "14BA": dict(
         C=[46546, 42845, 29751, 29457, 32745, 29059], D1=4311550, D2=8387300, P=10005, T=2015,
-        table=[16, 7, 15, 8, 1000, 3, 33, 3, 1, 5, 3, 7, 4, 7, 37, 1, 15, 0]),
+        table=[16, 7, 15, 8,  10, 3, 33, 3, 1, 5, 3, 7, 4, 7, 37, 1, 15, 0]),
     "30BA": dict(
         C=[29112, 26814, 19125, 17865, 32057, 31305], D1=4944364, D2=8198974, P=59998, T=1971,
-        table=[16, 7, 15, 8, 1000, 3, 33, 3, 1, 5, 3, 7, 4, 7, 37, 1, 13, 0]),
+        table=[16, 7, 15, 8,  10, 3, 33, 3, 1, 5, 3, 7, 4, 7, 37, 1, 13, 0]),
 }
 
 MODEL = {"01BA": 1, "02BA": 2, "05BA": 3, "07BA": 4, "14BA": 5, "30BA": 6}
@@ -94,24 +95,68 @@ def compensate(C, cc, D1, D2, model=0):
         T2 = cc[13] * (dT * dT) // (1 << cc[14])
         OFF2 = cc[15] * TempSq // 16
         SENS2 = 0
-        if T >= 4500 and model == 1:
-            SENS2 -= (T - 4500) ** 2 // 8
+        if T > 4500:
+            SENS2 -= cc[17] * (T - 4500) ** 2 // 8
     OFF = (C2 << cc[0]) + ((C4 * dT) >> cc[1]) - OFF2
     SENS = (C1 << cc[2]) + ((C3 * dT) >> cc[3]) - SENS2
     return T - T2, ((SENS * D1) // 2097152 - OFF) // (1 << cc[16])
 
 
-def declared_table(path=None):
-    """ConvTable as a source file declares it, one list per model."""
-    path = path or SOURCE
+# The names setModel() assigns, in the order this file's reference rows use.
+CONSTANTS = ["OffShift", "OffDtShift", "SensShift", "SensDtShift", "MbarDivisor",
+             "T2MultCold", "T2ShiftCold", "Off2MultCold", "Off2ShiftCold",
+             "Sens2MultCold", "Sens2ShiftCold", "Off2MultVeryCold", "Sens2MultVeryCold",
+             "T2MultHot", "T2ShiftHot", "Off2MultHot", "PShift", "Sens2MultVeryHot"]
+
+# The bar figure in the order code, which is what setModel() switches on.
+BAR = {"01BA": 1, "02BA": 2, "05BA": 5, "07BA": 7, "14BA": 14, "30BA": 30}
+
+
+def declared_constants(path):
+    """What setModel() assigns, per variant: {bar figure: {name: value}}.
+
+    Returns "missing" when the file is not there, and None when it holds no
+    setModel() to read. A case that omits a constant shows up as a name missing
+    from its dict, which is the failure a table could not have: eighteen
+    assignments written out six times is eighteen chances to leave one out.
+    """
     if not path.exists():
         return "missing"
     src = path.read_text(encoding="utf-8", errors="replace")
-    m = re.search(r"ConvTable\[6\]\[18\][^=]*= \{(.*?)\n\};", src, re.S)
+    # The definition, not a call: anchored on "void ... setModel", because the
+    # first bare match is setModel(MaxPressure); in the constructor.
+    m = re.search(r"void\s+(?:\w+::)?setModel\([^)]*\)[\s\S]*?\n\{(.*?)\n\}", src, re.S)
     if not m:
         return None
-    return [[int(v) for v in row.split(",") if v.strip()]
-            for row in re.findall(r"\{([^}]*)\}", m.group(1))]
+    out = {}
+    for case in re.finditer(r"case \((\d+)\):(.*?)break;", m.group(1), re.S):
+        bar = int(case.group(1))
+        out[bar] = {n: int(v) for n, v in re.findall(r"(\w+)\s*=\s*(\d+);", case.group(2))}
+    return out
+
+
+def compare(where, declared, label):
+    """Every variant's constants against the reference. Returns the failure count."""
+    bad = 0
+    if declared == "missing":
+        print(f"  {where} is not beside this repository; skipped")
+        return 0
+    if declared is None:
+        print(f"  {where} holds no setModel() to read"); return 1
+    for name, v in VARIANTS.items():
+        got = declared.get(BAR[name])
+        if got is None:
+            print(f"{name:>8}  no case for {BAR[name]} bar"); bad += 1; continue
+        missing = [n for n in CONSTANTS if n not in got]
+        if missing:
+            print(f"{name:>8}  never assigned: {', '.join(missing)}"); bad += 1; continue
+        diff = [f"{n} is {got[n]}, should be {w}"
+                for n, w in zip(CONSTANTS, v["table"]) if got[n] != w]
+        if diff:
+            print(f"{name:>8}  " + "; ".join(diff)); bad += 1
+        else:
+            print(f"{name:>8}  matches")
+    return bad
 
 
 def d2_for(C, cc, model, celsius_x100):
@@ -162,41 +207,11 @@ def main(argv):
         return 0
 
     failures = 0
-    print(f"ConvTable in {SOURCE.name}, against the datasheets:\n")
-    declared = declared_table()
-    if declared in (None, "missing"):
-        print("  ConvTable[6][18] not found in the source")
-        return 1
-    for i, (name, v) in enumerate(VARIANTS.items()):
-        got, want = declared[i] if i < len(declared) else None, v["table"]
-        if got is None:
-            print(f"{name:>8}  row {i} missing"); failures += 1
-        elif len(got) != 18:
-            print(f"{name:>8}  row {i} has {len(got)} entries, not 18: {got}"); failures += 1
-        elif got != want:
-            diff = "; ".join(f"[{k}] {a} should be {b}"
-                             for k, (a, b) in enumerate(zip(got, want)) if a != b)
-            print(f"{name:>8}  {diff}"); failures += 1
-        else:
-            print(f"{name:>8}  matches")
+    print(f"setModel() in {SOURCE.name}, against the datasheets:\n")
+    failures += compare(SOURCE.name, declared_constants(SOURCE), "library")
 
-    print(f"\nConvTable in {FIRMWARE.name}, against the same datasheets:\n")
-    fw = declared_table(FIRMWARE)
-    if fw == "missing":
-        print(f"  {FIRMWARE} is not beside this repository; skipped")
-    elif fw is None:
-        print(f"  {FIRMWARE.name} declares no ConvTable[6][18]"); failures += 1
-    else:
-        for i, (name, v) in enumerate(VARIANTS.items()):
-            got, want = (fw[i] if i < len(fw) else None), v["table"]
-            if got is None:
-                print(f"{name:>8}  row {i} missing"); failures += 1
-            elif got != want:
-                diff = "; ".join(f"[{k}] {a} should be {b}"
-                                 for k, (a, b) in enumerate(zip(got, want)) if a != b)
-                print(f"{name:>8}  {diff or 'length %d, not 18' % len(got)}"); failures += 1
-            else:
-                print(f"{name:>8}  matches")
+    print(f"\nsetModel() in {FIRMWARE.name}, against the same datasheets:\n")
+    failures += compare(FIRMWARE.name, declared_constants(FIRMWARE), "firmware")
 
     print("\nWorked example from each datasheet:\n")
     print(f"{'variant':>8} {'P wanted':>10} {'P got':>10} {'T wanted':>10} {'T got':>8}  verdict")
